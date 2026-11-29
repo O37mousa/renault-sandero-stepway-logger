@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stepway Telemetry</title>
+  <style>
+    body { font-family: system-ui; background: #111; color: #0f0; padding: 20px; }
+    button { font-size: 18px; padding: 12px 20px; margin: 10px 5px; }
+    .metric { font-size: 22px; margin: 10px 0; }
+  </style>
+</head>
+<body>
+  <h2>Stepway Live Telemetry</h2>
+  <button id="startBtn">Start Logging</button>
+  <button id="exportBtn">Download CSV</button>
+  <div class="metric" id="speed">Speed: 0 km/h</div>
+  <div class="metric" id="gforce">G-Force (X/Y): 0.00 / 0.00 g</div>
+  <div class="metric" id="coords">GPS: Waiting...</div>
+
+  <script>
+    let logs = [["timestamp", "lat", "lon", "speed_kmh", "accel_x", "accel_y", "accel_z"]];
+    let latestGPS = { lat: 0, lon: 0, speed: 0 };
+    let logging = false;
+
+    document.getElementById("startBtn").onclick = async () => {
+      // Required iOS 13+ permission prompt for accelerometer
+      if (typeof DeviceMotionEvent.requestPermission === "function") {
+        const res = await DeviceMotionEvent.requestPermission();
+        if (res !== "granted") return alert("Motion permission denied");
+      }
+      logging = true;
+
+      navigator.geolocation.watchPosition(pos => {
+        latestGPS = {
+          lat: pos.coords.latitude.toFixed(6),
+          lon: pos.coords.longitude.toFixed(6),
+          speed: pos.coords.speed ? (pos.coords.speed * 3.6).toFixed(1) : 0
+        };
+        document.getElementById("speed").innerText = `Speed: ${latestGPS.speed} km/h`;
+        document.getElementById("coords").innerText = `GPS: ${latestGPS.lat}, ${latestGPS.lon}`;
+      }, err => console.error(err), { enableHighAccuracy: true });
+
+      window.addEventListener("devicemotion", e => {
+        if (!logging || !e.acceleration) return;
+        const gx = (e.acceleration.x / 9.81).toFixed(2);
+        const gy = (e.acceleration.y / 9.81).toFixed(2);
+        const gz = (e.acceleration.z / 9.81).toFixed(2);
+        document.getElementById("gforce").innerText = `G-Force (X/Y): ${gx} / ${gy} g`;
+        logs.push([new Date().toISOString(), latestGPS.lat, latestGPS.lon, latestGPS.speed, gx, gy, gz]);
+      });
+    };
+
+    document.getElementById("exportBtn").onclick = () => {
+      const csv = logs.map(r => r.join(",")).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      a.download = `stepway_telemetry_${Date.now()}.csv`;
+      a.click();
+    };
+  </script>
+</body>
+</html>
