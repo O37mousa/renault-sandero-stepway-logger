@@ -2,51 +2,82 @@
 <html>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stepway Telemetry</title>
+  <title>Stepway Pro Telemetry</title>
   <style>
-    body { font-family: system-ui; background: #111; color: #0f0; padding: 20px; }
-    button { font-size: 18px; padding: 12px 20px; margin: 10px 5px; }
-    .metric { font-size: 22px; margin: 10px 0; }
+    body { font-family: system-ui; background: #0d1117; color: #e6edf3; text-align: center; padding: 16px; }
+    button { font-size: 16px; padding: 10px 18px; margin: 6px; border-radius: 8px; border: none; background: #238636; color: #fff; font-weight: bold; }
+    button.sec { background: #30363d; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 15px 0; }
+    .card { background: #161b22; padding: 12px; border-radius: 10px; border: 1px solid #30363d; }
+    .val { font-size: 24px; font-weight: bold; color: #58a6ff; }
+    #radar { width: 180px; height: 180px; border-radius: 50%; border: 2px solid #30363d; margin: 10px auto; position: relative; background: radial-gradient(circle, #161b22 60%, #21262d 100%); }
+    #dot { width: 16px; height: 16px; background: #3fb950; border-radius: 50%; position: absolute; top: 82px; left: 82px; transition: 0.05s linear; }
   </style>
 </head>
 <body>
-  <h2>Stepway Live Telemetry</h2>
-  <button id="startBtn">Start Logging</button>
-  <button id="exportBtn">Download CSV</button>
-  <div class="metric" id="speed">Speed: 0 km/h</div>
-  <div class="metric" id="gforce">G-Force (X/Y): 0.00 / 0.00 g</div>
-  <div class="metric" id="coords">GPS: Waiting...</div>
+  <h3>Stepway Live Dashboard</h3>
+  <button id="startBtn">Start Drive</button>
+  <button id="exportBtn" class="sec">Export CSV</button>
+
+  <div id="radar"><div id="dot"></div></div>
+
+  <div class="grid">
+    <div class="card"><div>Speed</div><div class="val" id="speed">0 km/h</div></div>
+    <div class="card"><div>Smoothness</div><div class="val" id="score">100%</div></div>
+    <div class="card"><div>0–100 km/h</div><div class="val" id="sprint">-- s</div></div>
+    <div class="card"><div>Peak G</div><div class="val" id="peakG">0.00 g</div></div>
+  </div>
 
   <script>
-    let logs = [["timestamp", "lat", "lon", "speed_kmh", "accel_x", "accel_y", "accel_z"]];
-    let latestGPS = { lat: 0, lon: 0, speed: 0 };
-    let logging = false;
+    let logs = [["timestamp", "lat", "lon", "speed_kmh", "gx", "gy", "gz"]];
+    let gps = { lat: 0, lon: 0, speed: 0 };
+    let logging = false, score = 100, peakG = 0, sprintStart = null;
 
     document.getElementById("startBtn").onclick = async () => {
-      // Required iOS 13+ permission prompt for accelerometer
       if (typeof DeviceMotionEvent.requestPermission === "function") {
         const res = await DeviceMotionEvent.requestPermission();
         if (res !== "granted") return alert("Motion permission denied");
       }
       logging = true;
 
-      navigator.geolocation.watchPosition(pos => {
-        latestGPS = {
-          lat: pos.coords.latitude.toFixed(6),
-          lon: pos.coords.longitude.toFixed(6),
-          speed: pos.coords.speed ? (pos.coords.speed * 3.6).toFixed(1) : 0
-        };
-        document.getElementById("speed").innerText = `Speed: ${latestGPS.speed} km/h`;
-        document.getElementById("coords").innerText = `GPS: ${latestGPS.lat}, ${latestGPS.lon}`;
-      }, err => console.error(err), { enableHighAccuracy: true });
+      navigator.geolocation.watchPosition(p => {
+        const kmh = p.coords.speed ? p.coords.speed * 3.6 : 0;
+        gps = { lat: p.coords.latitude.toFixed(6), lon: p.coords.longitude.toFixed(6), speed: kmh.toFixed(1) };
+        document.getElementById("speed").innerText = `${gps.speed} km/h`;
+
+        // 0-100 km/h Sprint Timer
+        if (kmh < 2) sprintStart = performance.now();
+        else if (kmh >= 100 && sprintStart) {
+          const sec = ((performance.now() - sprintStart) / 1000).toFixed(2);
+          document.getElementById("sprint").innerText = `${sec} s`;
+          sprintStart = null;
+        }
+      }, console.error, { enableHighAccuracy: true });
 
       window.addEventListener("devicemotion", e => {
         if (!logging || !e.acceleration) return;
-        const gx = (e.acceleration.x / 9.81).toFixed(2);
-        const gy = (e.acceleration.y / 9.81).toFixed(2);
-        const gz = (e.acceleration.z / 9.81).toFixed(2);
-        document.getElementById("gforce").innerText = `G-Force (X/Y): ${gx} / ${gy} g`;
-        logs.push([new Date().toISOString(), latestGPS.lat, latestGPS.lon, latestGPS.speed, gx, gy, gz]);
+        const gx = +(e.acceleration.x / 9.81).toFixed(2);
+        const gy = +(e.acceleration.y / 9.81).toFixed(2);
+        const gz = +(e.acceleration.z / 9.81).toFixed(2);
+
+        const totalG = Math.hypot(gx, gz);
+        if (totalG > peakG) {
+          peakG = totalG;
+          document.getElementById("peakG").innerText = `${peakG.toFixed(2)} g`;
+        }
+
+        // Deduct smoothness points for harsh braking/cornering (> 0.35g)
+        if (totalG > 0.35) {
+          score = Math.max(0, score - 0.2);
+          document.getElementById("score").innerText = `${Math.round(score)}%`;
+        }
+
+        // Move G-force dot (clamped to +/- 0.8g)
+        const clamp = v => Math.max(-0.8, Math.min(0.8, v));
+        document.getElementById("dot").style.left = `${82 + clamp(gx) * 90}px`;
+        document.getElementById("dot").style.top = `${82 + clamp(gz) * 90}px`;
+
+        logs.push([new Date().toISOString(), gps.lat, gps.lon, gps.speed, gx, gy, gz]);
       });
     };
 
@@ -54,7 +85,7 @@
       const csv = logs.map(r => r.join(",")).join("\n");
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-      a.download = `stepway_telemetry_${Date.now()}.csv`;
+      a.download = `stepway_pro_${Date.now()}.csv`;
       a.click();
     };
   </script>
